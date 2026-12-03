@@ -1,0 +1,1020 @@
+{
+  "name": "fluxo dos clientes da kirvano principal tstado",
+  "nodes": [
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const evento = $('Normalizar evento').first().json;\nconst p = evento.payload;\nconst parseAmount = value => {\n  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;\n  if (value == null || value === '') return 0;\n  let text = String(value).trim().replace(/[^d,.-]/g, '');\n  if (text.includes(',')) text = text.replace(/./g, '').replace(',', '.');\n  const amount = Number(text);\n  return Number.isFinite(amount) ? amount : 0;\n};\nconst amount = parseAmount(p.fiscal?.total_value ?? p.total_price);\nconst brDate = value => value ? (value.includes('T') ? value : value.replace(' ', 'T') + '-03:00') : null;\nconst frequency = String(p.plan?.charge_frequency || p.subscription?.charge_frequency || '').toUpperCase();\nconst productName = Array.isArray(p.products) ? p.products[0]?.name : p.products?.main?.name;\nconst planName = p.plan?.name || (frequency === 'MONTHLY' ? 'Plano Mensal' : (frequency === 'ANNUALLY' || frequency === 'YEARLY') ? 'Plano Anual' : productName || 'Compra avulsa');\nconst statuses = {\n  SALE_APPROVED: 'ATIVA',\n  SUBSCRIPTION_RENEWED: 'ATIVA',\n  SUBSCRIPTION_EXPIRED: 'EXPIRADA',\n  SUBSCRIPTION_CANCELED: 'CANCELADA',\n  SALE_REFUNDED: 'BLOQUEADA',\n  SALE_CHARGEBACK: 'BLOQUEADA',\n  SALE_MED: 'BLOQUEADA',\n  PIX_EXPIRED: 'EXPIRADA',\n  BANK_SLIP_EXPIRED: 'EXPIRADA',\n  NUPAY_EXPIRED: 'EXPIRADA',\n  PICPAY_EXPIRED: 'EXPIRADA',\n  PIX_GENERATED: 'PENDENTE',\n  BANK_SLIP_GENERATED: 'PENDENTE',\n  NUPAY_GENERATED: 'PENDENTE',\n  PICPAY_GENERATED: 'PENDENTE',\n  SALE_REFUSED: 'PENDENTE'\n};\nif (!statuses[p.event]) throw new Error('Evento sem mapeamento: ' + p.event);\n\nreturn {\n  json: {\n    client_id: $json.id,\n    kirvano_sale_id: p.sale_id,\n    plan_name: planName,\n    amount,\n    currency: p.currency || 'BRL',\n    status: statuses[p.event],\n    charge_frequency: p.plan?.charge_frequency || p.subscription?.charge_frequency || null,\n    charge_number: p.plan?.charge_number ?? p.subscription?.charge_number ?? p.charge_number ?? null,\n    last_charge_at: brDate(p.payment?.finished_at || p.payment?.paid_at),\n    next_charge_at: brDate(p.plan?.next_charge_date || p.subscription?.next_charge_at),\n    canceled_at: p.event === 'SUBSCRIPTION_CANCELED' ? brDate(p.created_at) : null\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        128
+      ],
+      "id": "9b09a898-ed18-4053-bf76-f0b5d674f98a",
+      "name": "Preparar assinatura"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kirvano-nexzap",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        208
+      ],
+      "id": "39002471-d1d6-4792-b91d-4786ecfdb4da",
+      "name": "Entrada Kirvano",
+      "webhookId": "beb4c150-f9a5-4ce2-a6ff-525741e8f899",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iixmDXTBxGTJNIjp",
+          "name": "Header Auth account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json }) => {\n  const p = json.body ?? json;\n  if (!p.event) throw new Error(\"O payload recebido não tem o campo event.\");\n\n  const charge = p.plan?.charge_number ?? p.subscription?.charge_number ?? p.charge_number ?? null;\n  const reference = p.sale_id || p.checkout_id;\n  if (!reference) throw new Error(\"O payload não tem sale_id nem checkout_id.\");\n\n  return {\n    json: {\n      event_key: `${reference}:${p.event}:${charge ?? 0}`,\n      sale_id: p.sale_id ?? null,\n      event_type: p.event,\n      charge_number: charge,\n      payload: p,\n      processing_status: \"RECEBIDO\"\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        208
+      ],
+      "id": "6b8ca040-2c95-45d3-8799-6bbf78cdc5fa",
+      "name": "Normalizar evento"
+    },
+    {
+      "parameters": {
+        "tableId": "kirvano_events",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "event_key",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.event_key}}"
+            },
+            {
+              "fieldId": "sale_id",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.sale_id}}"
+            },
+            {
+              "fieldId": "event_type",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.event_type}}"
+            },
+            {
+              "fieldId": "charge_number",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.charge_number}}"
+            },
+            {
+              "fieldId": "payload",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.payload}}"
+            },
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.processing_status}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        992,
+        272
+      ],
+      "id": "574cddc3-67ee-412a-b6f7-0ee146e06571",
+      "name": "Registrar evento",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true,\"duplicate\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1248,
+        64
+      ],
+      "id": "58527992-a20e-448e-898d-8adf8f083251",
+      "name": "Responder duplicata"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "clients",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "email",
+              "keyValue": "={{$json.payload.customer.email.toLowerCase()}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1472,
+        192
+      ],
+      "id": "83ca071f-4d5e-41dc-8857-fb6cadd6bad7",
+      "name": "Buscar cliente por e-mail",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "45c8af38-b292-4011-813a-a078a7f1b59f",
+              "leftValue": "={{$json.id}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1696,
+        208
+      ],
+      "id": "e69c5652-7f2d-482a-9b70-153884e99b89",
+      "name": "Cliente já existe?"
+    },
+    {
+      "parameters": {
+        "tableId": "clients",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "name",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.payload.customer.name}}"
+            },
+            {
+              "fieldId": "email",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.payload.customer.email.toLowerCase()}}"
+            },
+            {
+              "fieldId": "phone",
+              "fieldValue": "={{$node[\"Normalizar evento\"].json.payload.customer.phone_number}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1904,
+        320
+      ],
+      "id": "af3f4987-bd7b-46e8-a17e-56f37a57e759",
+      "name": "Criar cliente",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "subscriptions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "kirvano_sale_id",
+              "keyValue": "={{$node[\"Preparar assinatura\"].json.kirvano_sale_id}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2272,
+        96
+      ],
+      "id": "cba09cd9-575b-4c63-92e8-d0683db8879f",
+      "name": "Buscar assinatura por sale_id",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "528c804a-f3ff-45f2-ad0e-d534fbe640de",
+              "leftValue": "={{$json.id}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2496,
+        96
+      ],
+      "id": "5dbba9db-3299-44a0-8f18-e88aa11e8cbf",
+      "name": "Assinatura já existe?"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "subscriptions",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{$json.id}}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "client_id",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.client_id}}"
+            },
+            {
+              "fieldId": "kirvano_sale_id",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.kirvano_sale_id}}"
+            },
+            {
+              "fieldId": "plan_name",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.plan_name}}"
+            },
+            {
+              "fieldId": "amount",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.amount}}"
+            },
+            {
+              "fieldId": "currency",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.currency}}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.status}}"
+            },
+            {
+              "fieldId": "charge_frequency",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.charge_frequency || $json.charge_frequency}}"
+            },
+            {
+              "fieldId": "charge_number",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.charge_number ?? $json.charge_number}}"
+            },
+            {
+              "fieldId": "last_charge_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.last_charge_at || $json.last_charge_at}}"
+            },
+            {
+              "fieldId": "next_charge_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.next_charge_at || $json.next_charge_at}}"
+            },
+            {
+              "fieldId": "canceled_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.canceled_at || ([\"SALE_APPROVED\",\"SUBSCRIPTION_RENEWED\"].includes($node[\"Normalizar evento\"].json.event_type) ? null : $json.canceled_at)}}"
+            },
+            {
+              "fieldId": "updated_at",
+              "fieldValue": "={{$now.toISO()}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2720,
+        0
+      ],
+      "id": "cb29df61-9860-487b-b361-440e4e998990",
+      "name": "atualizar assinatura",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "subscriptions",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "client_id",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.client_id}}"
+            },
+            {
+              "fieldId": "kirvano_sale_id",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.kirvano_sale_id}}"
+            },
+            {
+              "fieldId": "plan_name",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.plan_name}}"
+            },
+            {
+              "fieldId": "amount",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.amount}}"
+            },
+            {
+              "fieldId": "currency",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.currency}}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.status}}"
+            },
+            {
+              "fieldId": "charge_frequency",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.charge_frequency}}"
+            },
+            {
+              "fieldId": "charge_number",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.charge_number}}"
+            },
+            {
+              "fieldId": "last_charge_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.last_charge_at}}"
+            },
+            {
+              "fieldId": "next_charge_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.next_charge_at}}"
+            },
+            {
+              "fieldId": "canceled_at",
+              "fieldValue": "={{$node[\"Preparar assinatura\"].json.canceled_at}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2720,
+        192
+      ],
+      "id": "d2cc2ab9-5749-4c84-b97b-c680b370d244",
+      "name": "criar assinatura",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kirvano_events",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_key",
+              "keyValue": "={{$node[\"Normalizar evento\"].json.event_key}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        432,
+        208
+      ],
+      "id": "9c93b14d-dd99-4764-a576-84d3030c1af1",
+      "name": "Get a row",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "1030c413-69f2-4d8c-9730-e955080479df",
+              "leftValue": "={{$json.id}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        656,
+        208
+      ],
+      "id": "20e674dd-82fa-45b4-bb52-49eef58bf9eb",
+      "name": "Evento já recebido?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "20e7106c-58da-494f-8458-d1aa1d2ede24",
+              "leftValue": "={{ [\"PROCESSADO\",\"IGNORADO\"].includes($json.processing_status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        880,
+        96
+      ],
+      "id": "a1bba2e7-57d4-41f7-adb1-4a06936aaaa9",
+      "name": "Evento já finalizado?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "5769ea64-faa9-40af-aeb4-cdb5fe923b95",
+              "leftValue": "={{ [\"SALE_APPROVED\",\"SUBSCRIPTION_RENEWED\",\"SUBSCRIPTION_EXPIRED\",\"SUBSCRIPTION_CANCELED\",\"SALE_REFUNDED\",\"SALE_CHARGEBACK\",\"SALE_MED\",\"PIX_EXPIRED\",\"BANK_SLIP_EXPIRED\",\"NUPAY_EXPIRED\",\"PICPAY_EXPIRED\",\"PIX_GENERATED\",\"BANK_SLIP_GENERATED\",\"NUPAY_GENERATED\",\"PICPAY_GENERATED\",\"SALE_REFUSED\"].includes($node[\"Normalizar evento\"].json.event_type) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1216,
+        320
+      ],
+      "id": "0da4586b-d9f6-4a60-9337-9501de3bf413",
+      "name": "Evento processável?"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kirvano_events",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_key",
+              "condition": "eq",
+              "keyValue": "={{$node[\"Normalizar evento\"].json.event_key}}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "PROCESSADO"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2944,
+        0
+      ],
+      "id": "8ddf7383-3cf9-42c2-90c2-d86bb522a480",
+      "name": "Marcar evento processado (atualização)",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kirvano_events",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_key",
+              "condition": "eq",
+              "keyValue": "={{$node[\"Normalizar evento\"].json.event_key}}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "PROCESSADO"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2944,
+        192
+      ],
+      "id": "c77938ee-0fb5-4edf-b626-eba1c2860110",
+      "name": "Marcar evento processado (criação)",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kirvano_events",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_key",
+              "condition": "eq",
+              "keyValue": "={{$node[\"Normalizar evento\"].json.event_key}}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "IGNORADO"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        496
+      ],
+      "id": "3bff41eb-fa7b-47c0-aefc-ceeaecd2f48f",
+      "name": "Marcar evento ignorado",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Hf0hBoPQfoAWh73H",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true,\"duplicate\":false}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3184,
+        0
+      ],
+      "id": "a72f7b5f-3722-40fe-899d-40e5a2a6d957",
+      "name": "Responder evento atualizado"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true,\"duplicate\":false}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3184,
+        192
+      ],
+      "id": "5ba20b3c-a5db-4aed-a4a0-9f2bafb84eda",
+      "name": "Responder evento criado"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true,\"ignored\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1664,
+        496
+      ],
+      "id": "aad7c021-6ab9-4e08-bbf7-6f037818f305",
+      "name": "Responder evento ignorado"
+    }
+  ],
+  "pinData": {
+    "Entrada Kirvano": [
+      {
+        "json": {
+          "headers": {
+            "host": "localhost:5678",
+            "security-token": "10d19d30928d4fc080ac7a4f5903e23b9e17bf29018d47b7b6ffe26e577bb5a3",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.19045; pt-BR) PowerShell/7.6.10",
+            "accept-encoding": "gzip, deflate, br",
+            "content-type": "application/json",
+            "content-length": "564"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "currency": "BRL",
+            "status": "APPROVED",
+            "fiscal": {
+              "total_value": 49.9
+            },
+            "type": "RECURRING",
+            "sale_id": "TESTE-NEXZAP-20261120-01",
+            "event": "SALE_APPROVED",
+            "payment": {
+              "finished_at": "2026-11-19 12:00:00"
+            },
+            "customer": {
+              "phone_number": "5511999999999",
+              "name": "Cliente Teste NexZap",
+              "email": "cliente.teste.nexzap@example.com"
+            },
+            "plan": {
+              "charge_number": 1,
+              "name": "Plano Mensal Teste",
+              "charge_frequency": "MONTHLY",
+              "next_charge_date": "2026-12-19 12:00:00"
+            }
+          },
+          "webhookUrl": "http://host.docker.internal:5678/webhook-test/kirvano-nexzap",
+          "executionMode": "test"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Entrada Kirvano": {
+      "main": [
+        [
+          {
+            "node": "Normalizar evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar evento": {
+      "main": [
+        [
+          {
+            "node": "Get a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a row": {
+      "main": [
+        [
+          {
+            "node": "Evento já recebido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento já recebido?": {
+      "main": [
+        [
+          {
+            "node": "Evento já finalizado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Registrar evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento já finalizado?": {
+      "main": [
+        [
+          {
+            "node": "Responder duplicata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evento processável?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar evento": {
+      "main": [
+        [
+          {
+            "node": "Evento processável?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento processável?": {
+      "main": [
+        [
+          {
+            "node": "Buscar cliente por e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar evento ignorado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar evento ignorado": {
+      "main": [
+        [
+          {
+            "node": "Responder evento ignorado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar cliente por e-mail": {
+      "main": [
+        [
+          {
+            "node": "Cliente já existe?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cliente já existe?": {
+      "main": [
+        [
+          {
+            "node": "Preparar assinatura",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Criar cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Criar cliente": {
+      "main": [
+        [
+          {
+            "node": "Preparar assinatura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar assinatura": {
+      "main": [
+        [
+          {
+            "node": "Buscar assinatura por sale_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar assinatura por sale_id": {
+      "main": [
+        [
+          {
+            "node": "Assinatura já existe?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assinatura já existe?": {
+      "main": [
+        [
+          {
+            "node": "atualizar assinatura",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "criar assinatura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "atualizar assinatura": {
+      "main": [
+        [
+          {
+            "node": "Marcar evento processado (atualização)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "criar assinatura": {
+      "main": [
+        [
+          {
+            "node": "Marcar evento processado (criação)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar evento processado (atualização)": {
+      "main": [
+        [
+          {
+            "node": "Responder evento atualizado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar evento processado (criação)": {
+      "main": [
+        [
+          {
+            "node": "Responder evento criado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "cf36b959-2f1b-4dd1-b965-30af6e9ed9bf",
+  "meta": {
+    "instanceId": "b4738c6cb150508483a54bcacf4f79bd108bfd32995fc8b746dd5c501dd7b68a"
+  },
+  "nodeGroups": [],
+  "id": "QVkz8yPbqdTKpFLs",
+  "tags": []
+}
